@@ -1,105 +1,171 @@
 {
   "info": {
-    "name": "Tickets Service - Cloud Native (EFS + S3)",
-    "description": "Pruebas del Sistema de Gestión de Reservas de Eventos con Tickets. La variable baseUrl apunta a la IP elástica de la EC2 (puerto 8080)",
+    "name": "Tickets Service - Cloud Native (API Gateway + Azure AD B2C)",
+    "description": "Pruebas del Sistema de Gestión de Reservas de Eventos con Tickets (Semana 6).\n\nTodas las peticiones pasan por AWS API Gateway (baseUrl), que valida el JWT de Azure AD B2C y reenvía a la EC2. Spring Security vuelve a validar el token y el rol (claim extension_consultaRole).\n\nAntes de ejecutar: obtén los tokens desde el flujo B2C_1_signupsignin (jwt.ms) y pégalos en las variables tokenAdmin y tokenConsulta (pestaña Variables de la colección, columna Current value). Los tokens duran ~1 hora.\n\nRoles: admin = todo; consulta = solo GET.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://184.194.156.106:8080" },
+    { "key": "baseUrl", "value": "https://x16e9xyafh.execute-api.us-east-1.amazonaws.com" },
+    { "key": "ec2Url", "value": "http://184.194.156.106:8080" },
+    { "key": "tokenAdmin", "value": "" },
+    { "key": "tokenConsulta", "value": "" },
     { "key": "ticketId", "value": "1" }
   ],
   "item": [
     {
-      "name": "0. Estado del servicio",
-      "request": { "method": "GET", "url": "{{baseUrl}}/" }
+      "name": "0. Seguridad (evidencias 401 / 403)",
+      "description": "Demuestra que el API Gateway y Spring Security protegen los endpoints.",
+      "item": [
+        {
+          "name": "0a. Sin token -> 401 (lo rechaza API Gateway)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('API Gateway responde 401 sin token', () => pm.response.to.have.status(401));"
+          ] } }],
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/tickets" }
+        },
+        {
+          "name": "0b. Token falso -> 401 (lo rechaza API Gateway)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('API Gateway responde 401 con token inválido', () => pm.response.to.have.status(401));"
+          ] } }],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJmYWxzbyJ9.firmaFalsa", "type": "string" }] },
+            "method": "GET", "url": "{{baseUrl}}/api/tickets"
+          }
+        },
+        {
+          "name": "0c. Rol consulta intenta GENERAR -> 403 (lo rechaza Spring Security)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Spring Security responde 403 al rol consulta', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenConsulta}}", "type": "string" }] },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/tickets",
+            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2026-12-10T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"precio\": 25000,\n  \"estado\": \"VENDIDO\"\n}" }
+          }
+        },
+        {
+          "name": "0d. Rol consulta intenta ELIMINAR -> 403",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Spring Security responde 403 al rol consulta', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenConsulta}}", "type": "string" }] },
+            "method": "DELETE", "url": "{{baseUrl}}/api/tickets/{{ticketId}}"
+          }
+        },
+        {
+          "name": "0e. Estado del servicio (EC2 directo, público)",
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{ec2Url}}/actuator/health" }
+        }
+      ]
     },
     {
-      "name": "1. Generar tickets (VENDIDO, 2 unidades)",
-      "event": [{ "listen": "test", "script": { "exec": [
-        "const r = pm.response.json();",
-        "if (Array.isArray(r) && r.length) pm.collectionVariables.set('ticketId', r[0].id);"
-      ], "type": "text/javascript" } }],
-      "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "url": "{{baseUrl}}/api/tickets",
-        "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2026-12-10T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"usuarioEmail\": \"ana@correo.cl\",\n  \"asiento\": \"A-10\",\n  \"precio\": 25000,\n  \"estado\": \"VENDIDO\",\n  \"cantidad\": 2\n}" }
-      }
+      "name": "1. Rol ADMIN (generar, subir, modificar, eliminar)",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenAdmin}}", "type": "string" }] },
+      "item": [
+        {
+          "name": "1. Generar tickets (VENDIDO, 2 unidades)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('201 Created', () => pm.response.to.have.status(201));",
+            "const r = pm.response.json();",
+            "if (Array.isArray(r) && r.length) pm.collectionVariables.set('ticketId', r[0].id);"
+          ] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/tickets",
+            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2026-12-10T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"usuarioEmail\": \"ana@correo.cl\",\n  \"asiento\": \"A-10\",\n  \"precio\": 25000,\n  \"estado\": \"VENDIDO\",\n  \"cantidad\": 2\n}" }
+          }
+        },
+        {
+          "name": "1b. Generar ticket (RESERVADO, otro usuario)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/tickets",
+            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2026-12-10T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioY\",\n  \"usuarioNombre\": \"Luis Soto\",\n  \"usuarioEmail\": \"luis@correo.cl\",\n  \"asiento\": \"B-03\",\n  \"precio\": 25000,\n  \"estado\": \"RESERVADO\"\n}" }
+          }
+        },
+        {
+          "name": "1c. Generar ticket (otro evento)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/tickets",
+            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento456\",\n  \"eventoNombre\": \"Feria Tecnológica\",\n  \"fechaEvento\": \"2026-12-20T10:00:00\",\n  \"lugar\": \"Duoc UC Sede Maipú\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"precio\": 5000,\n  \"estado\": \"VENDIDO\"\n}" }
+          }
+        },
+        {
+          "name": "2. Subir ticket a S3 (manual)",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/tickets/{{ticketId}}/subir" }
+        },
+        {
+          "name": "2b. Subir pendientes a S3",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/tickets/subir-pendientes" }
+        },
+        {
+          "name": "4. Modificar detalles del ticket",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}",
+            "body": { "mode": "raw", "raw": "{\n  \"asiento\": \"VIP-01\",\n  \"precio\": 40000,\n  \"lugar\": \"Teatro Caupolicán\"\n}" }
+          }
+        },
+        {
+          "name": "5. Eliminar ticket específico",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/tickets/{{ticketId}}" }
+        }
+      ]
     },
     {
-      "name": "1b. Generar ticket (RESERVADO, otro usuario)",
-      "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "url": "{{baseUrl}}/api/tickets",
-        "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2026-12-10T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioY\",\n  \"usuarioNombre\": \"Luis Soto\",\n  \"usuarioEmail\": \"luis@correo.cl\",\n  \"asiento\": \"B-03\",\n  \"precio\": 25000,\n  \"estado\": \"RESERVADO\"\n}" }
-      }
-    },
-    {
-      "name": "1c. Generar ticket (otro evento)",
-      "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "url": "{{baseUrl}}/api/tickets",
-        "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento456\",\n  \"eventoNombre\": \"Feria Tecnológica\",\n  \"fechaEvento\": \"2026-12-20T10:00:00\",\n  \"lugar\": \"Duoc UC Sede Maipú\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"precio\": 5000,\n  \"estado\": \"VENDIDO\"\n}" }
-      }
-    },
-    {
-      "name": "2. Subir ticket a S3 (manual)",
-      "request": { "method": "POST", "url": "{{baseUrl}}/api/tickets/{{ticketId}}/subir" }
-    },
-    {
-      "name": "2b. Subir pendientes a S3",
-      "request": { "method": "POST", "url": "{{baseUrl}}/api/tickets/subir-pendientes" }
-    },
-    {
-      "name": "2c. Ver archivos en el bucket S3",
-      "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/s3?prefijo=evento123/", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "s3"], "query": [{ "key": "prefijo", "value": "evento123/" }] } }
-    },
-    {
-      "name": "3. Descargar un ticket (PDF) desde S3",
-      "request": { "method": "GET", "url": "{{baseUrl}}/api/tickets/{{ticketId}}/descargar" }
-    },
-    {
-      "name": "3b. Descargar tickets por EVENTO (ZIP)",
-      "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/descargar?eventoId=evento123", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "descargar"], "query": [{ "key": "eventoId", "value": "evento123" }] } }
-    },
-    {
-      "name": "3c. Descargar tickets por USUARIO (ZIP)",
-      "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/descargar?usuarioId=usuarioX", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "descargar"], "query": [{ "key": "usuarioId", "value": "usuarioX" }] } }
-    },
-    {
-      "name": "4. Modificar detalles del ticket",
-      "request": {
-        "method": "PUT",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "url": "{{baseUrl}}/api/tickets/{{ticketId}}",
-        "body": { "mode": "raw", "raw": "{\n  \"asiento\": \"VIP-01\",\n  \"precio\": 40000,\n  \"lugar\": \"Teatro Caupolicán\"\n}" }
-      }
-    },
-    {
-      "name": "5. Eliminar ticket específico",
-      "request": { "method": "DELETE", "url": "{{baseUrl}}/api/tickets/{{ticketId}}" }
-    },
-    {
-      "name": "6. Estadísticas de todos los eventos",
-      "request": { "method": "GET", "url": "{{baseUrl}}/api/estadisticas/eventos" }
-    },
-    {
-      "name": "6b. Estadísticas de un evento",
-      "request": { "method": "GET", "url": "{{baseUrl}}/api/estadisticas/eventos/evento123" }
-    },
-    {
-      "name": "7. Historial (todos)",
-      "request": { "method": "GET", "url": "{{baseUrl}}/api/tickets" }
-    },
-    {
-      "name": "7b. Historial filtrado (evento + estado + fechas)",
-      "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets?eventoId=evento123&estado=VENDIDO&desde=2026-11-01&hasta=2026-12-31", "host": ["{{baseUrl}}"], "path": ["api", "tickets"], "query": [{ "key": "eventoId", "value": "evento123" }, { "key": "estado", "value": "VENDIDO" }, { "key": "desde", "value": "2026-11-01" }, { "key": "hasta", "value": "2026-12-31" }] } }
-    },
-    {
-      "name": "7c. Historial por usuario",
-      "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets?usuarioId=usuarioX", "host": ["{{baseUrl}}"], "path": ["api", "tickets"], "query": [{ "key": "usuarioId", "value": "usuarioX" }] } }
+      "name": "2. Rol CONSULTA (descargar, estadísticas, historial)",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenConsulta}}", "type": "string" }] },
+      "item": [
+        {
+          "name": "2c. Ver archivos en el bucket S3",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/s3?prefijo=evento123/", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "s3"], "query": [{ "key": "prefijo", "value": "evento123/" }] } }
+        },
+        {
+          "name": "3. Descargar un ticket (PDF) desde S3",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/tickets/{{ticketId}}/descargar" }
+        },
+        {
+          "name": "3b. Descargar tickets por EVENTO (ZIP)",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/descargar?eventoId=evento123", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "descargar"], "query": [{ "key": "eventoId", "value": "evento123" }] } }
+        },
+        {
+          "name": "3c. Descargar tickets por USUARIO (ZIP)",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/descargar?usuarioId=usuarioX", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "descargar"], "query": [{ "key": "usuarioId", "value": "usuarioX" }] } }
+        },
+        {
+          "name": "6. Estadísticas de todos los eventos",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/estadisticas/eventos" }
+        },
+        {
+          "name": "6b. Estadísticas de un evento",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/estadisticas/eventos/evento123" }
+        },
+        {
+          "name": "7. Historial (todos)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/tickets" }
+        },
+        {
+          "name": "7a. Ver un ticket por id",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/tickets/{{ticketId}}" }
+        },
+        {
+          "name": "7b. Historial filtrado (evento + estado + fechas)",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets?eventoId=evento123&estado=VENDIDO&desde=2026-11-01&hasta=2026-12-31", "host": ["{{baseUrl}}"], "path": ["api", "tickets"], "query": [{ "key": "eventoId", "value": "evento123" }, { "key": "estado", "value": "VENDIDO" }, { "key": "desde", "value": "2026-11-01" }, { "key": "hasta", "value": "2026-12-31" }] } }
+        },
+        {
+          "name": "7c. Historial por usuario",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets?usuarioId=usuarioX", "host": ["{{baseUrl}}"], "path": ["api", "tickets"], "query": [{ "key": "usuarioId", "value": "usuarioX" }] } }
+        }
+      ]
     }
   ]
 }

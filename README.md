@@ -55,6 +55,8 @@ La colección de Postman está en `postman/tickets-service.postman_collection.js
 
 ## Seguridad (Semana 6): Azure AD B2C + Spring Security
 
+**Entrada pública: AWS API Gateway (HTTP API `tickets-api`)** → `https://x16e9xyafh.execute-api.us-east-1.amazonaws.com`. Tiene registradas las 12 rutas `/api/...`, todas con el autorizador JWT `azure-b2c-jwt` (issuer B2C formato `tfp` + audience = Id. de aplicación), y una única integración HTTP hacia la EC2 (`path` → `$request.path`). Postman → API Gateway (valida JWT) → EC2 (Spring Security valida JWT + rol).
+
 Todas las rutas `/api/**` exigen un **JWT válido emitido por Azure AD B2C** (tenant `sumativa2`, flujo `B2C_1_signupsignin`, app `front-tickets`). Se configura en `config/SecurityConfig.java` (OAuth2 Resource Server):
 
 - **Firma** verificada con las llaves públicas del tenant (`jwks_uri`).
