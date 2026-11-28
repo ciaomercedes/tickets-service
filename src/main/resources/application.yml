@@ -28,6 +28,16 @@ app:
     # true = al generar un ticket se sube automáticamente a S3
     auto-upload: ${S3_AUTO_UPLOAD:true}
 
+  # Azure AD B2C (IDaaS). Datos obtenidos del flujo de usuario B2C_1_signupsignin
+  # (.well-known/openid-configuration). Son públicos, no son secretos.
+  security:
+    issuer: ${AZURE_ISSUER:https://sumativa2.b2clogin.com/844773bb-76e7-41d5-8ca5-5f6bf9d213c0/v2.0/}
+    jwk-set-uri: ${AZURE_JWKS_URI:https://sumativa2.b2clogin.com/sumativa2.onmicrosoft.com/discovery/v2.0/keys?p=b2c_1_signupsignin}
+    # Id. de aplicación (cliente) de "front-tickets": el token debe venir emitido para esta app (claim aud)
+    audience: ${AZURE_CLIENT_ID:b35f9785-b150-48dd-8b73-d3ee30528442}
+    # Claim personalizado con el rol del usuario (atributo consultaRole del tenant B2C)
+    role-claim: extension_consultaRole
+
 management:
   endpoints:
     web:

@@ -9,6 +9,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +20,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -48,6 +51,44 @@ class TicketFlujoTest {
         when(s3.getBucket()).thenReturn("bucket-test");
     }
 
+    @Autowired
+    org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter converter;
+
+    /** Token simulado de un usuario con extension_consultaRole = admin. */
+    static JwtRequestPostProcessor admin() {
+        return jwt().jwt(j -> j.claim("extension_consultaRole", "admin"))
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
+    }
+
+    /** Token simulado de un usuario con extension_consultaRole = consulta. */
+    static JwtRequestPostProcessor consulta() {
+        return jwt().jwt(j -> j.claim("extension_consultaRole", "consulta"))
+                .authorities(new SimpleGrantedAuthority("ROLE_CONSULTA"));
+    }
+
+    @Test
+    void seguridad() throws Exception {
+        // Sin token -> 401
+        mvc.perform(get("/api/tickets")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/tickets").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        // Rol consulta: puede leer, pero no generar/modificar/eliminar -> 403
+        mvc.perform(get("/api/estadisticas/eventos").with(consulta())).andExpect(status().isOk());
+        mvc.perform(post("/api/tickets").with(consulta()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/tickets/99").with(consulta())).andExpect(status().isForbidden());
+        // Token válido pero sin rol -> 403
+        mvc.perform(get("/api/tickets").with(jwt())).andExpect(status().isForbidden());
+        // Health sigue público (lo usa el pipeline)
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+
+        // El claim extension_consultaRole se transforma en ROLE_...
+        var token = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("t").header("alg", "none")
+                .claim("sub", "u1").claim("extension_consultaRole", "consulta").build();
+        assertThat(converter.convert(token).getAuthorities())
+                .extracting(Object::toString).containsExactly("ROLE_CONSULTA");
+    }
+
     @Test
     void flujoCompleto() throws Exception {
         String body = """
@@ -55,7 +96,7 @@ class TicketFlujoTest {
                  "lugar":"Movistar Arena","usuarioId":"usuarioX","usuarioNombre":"Ana Pérez",
                  "usuarioEmail":"ana@test.cl","asiento":"A-10","precio":25000,"estado":"VENDIDO","cantidad":2}
                 """;
-        mvc.perform(post("/api/tickets").contentType(MediaType.APPLICATION_JSON).content(body))
+        mvc.perform(post("/api/tickets").with(admin()).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].claveS3").value("evento123/usuarioX/ticket001.pdf"))
@@ -68,7 +109,7 @@ class TicketFlujoTest {
         assertThat(bucket).containsKeys("evento123/usuarioX/ticket001.pdf", "evento123/usuarioX/ticket002.pdf");
 
         // Modificar: cambia a otro usuario -> se mueve en S3
-        mvc.perform(put("/api/tickets/2").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/tickets/2").with(admin()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"usuarioId\":\"usuarioY\",\"usuarioNombre\":\"Luis\",\"estado\":\"RESERVADO\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.version").value(2))
@@ -76,29 +117,29 @@ class TicketFlujoTest {
         assertThat(bucket).containsKey("evento123/usuarioY/ticket002.pdf").doesNotContainKey("evento123/usuarioX/ticket002.pdf");
 
         // Descargar uno y ZIP por evento
-        mvc.perform(get("/api/tickets/1/descargar"))
+        mvc.perform(get("/api/tickets/1/descargar").with(consulta()))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_PDF));
-        mvc.perform(get("/api/tickets/descargar").param("eventoId", "evento123"))
+        mvc.perform(get("/api/tickets/descargar").with(consulta()).param("eventoId", "evento123"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("tickets_evento123.zip")));
 
         // Historial con filtros
-        mvc.perform(get("/api/tickets").param("usuarioId", "usuarioY"))
+        mvc.perform(get("/api/tickets").with(consulta()).param("usuarioId", "usuarioY"))
                 .andExpect(jsonPath("$.length()").value(1));
 
         // Estadísticas
-        mvc.perform(get("/api/estadisticas/eventos/evento123"))
+        mvc.perform(get("/api/estadisticas/eventos/evento123").with(consulta()))
                 .andExpect(jsonPath("$.ticketsVendidos").value(1))
                 .andExpect(jsonPath("$.ticketsReservados").value(1))
                 .andExpect(jsonPath("$.ingresosPorVentas").value(25000));
 
         // Eliminar
-        mvc.perform(delete("/api/tickets/1")).andExpect(jsonPath("$.estado").value("ELIMINADO"));
+        mvc.perform(delete("/api/tickets/1").with(admin())).andExpect(jsonPath("$.estado").value("ELIMINADO"));
         assertThat(Files.exists(pdf)).isFalse();
         assertThat(bucket).doesNotContainKey("evento123/usuarioX/ticket001.pdf");
-        mvc.perform(get("/api/tickets/1/descargar")).andExpect(status().isNotFound());
-        mvc.perform(get("/api/estadisticas/eventos/evento123"))
+        mvc.perform(get("/api/tickets/1/descargar").with(consulta())).andExpect(status().isNotFound());
+        mvc.perform(get("/api/estadisticas/eventos/evento123").with(consulta()))
                 .andExpect(jsonPath("$.ticketsEliminados").value(1));
     }
 }

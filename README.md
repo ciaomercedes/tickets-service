@@ -1,6 +1,6 @@
 # tickets-service — Sistema de Gestión de Reservas de Eventos con Tickets
 
-Microservicio Spring Boot (Java 21) para la actividad sumativa **"Construyendo y desplegando una solución Cloud Native"** (CDY2204, Semana 3).
+Microservicio Spring Boot (Java 21) para la actividad sumativa **"Construyendo y desplegando una solución Cloud Native"** (CDY2204, Semana 3), ampliado en la Semana 6 con seguridad JWT (Azure AD B2C) y AWS API Gateway.
 
 ## Arquitectura
 
@@ -52,6 +52,27 @@ Ejemplo de cuerpo para generar:
 ```
 
 La colección de Postman está en `postman/tickets-service.postman_collection.json`.
+
+## Seguridad (Semana 6): Azure AD B2C + Spring Security
+
+Todas las rutas `/api/**` exigen un **JWT válido emitido por Azure AD B2C** (tenant `sumativa2`, flujo `B2C_1_signupsignin`, app `front-tickets`). Se configura en `config/SecurityConfig.java` (OAuth2 Resource Server):
+
+- **Firma** verificada con las llaves públicas del tenant (`jwks_uri`).
+- **Issuer** y **audience** (Id. de aplicación) deben coincidir.
+- **Rol** leído desde el claim personalizado `extension_consultaRole`:
+
+| Rol (`extension_consultaRole`) | Permisos |
+|---|---|
+| `admin` | Todo: generar, subir a S3, modificar, eliminar y consultar |
+| `consulta` | Solo lectura (GET): descargar, historial y estadísticas |
+
+| Caso | Respuesta |
+|---|---|
+| Sin token o token inválido/vencido | **401 Unauthorized** |
+| Token válido pero rol sin permiso | **403 Forbidden** |
+| `/`, `/actuator/health` | Públicos (verificación del pipeline) |
+
+Variables opcionales (tienen valores por defecto en `application.yml`): `AZURE_ISSUER`, `AZURE_JWKS_URI`, `AZURE_CLIENT_ID`.
 
 ## Variables de entorno
 
