@@ -4,3 +4,4 @@ efs-local/
 .idea/
 .vscode/
 *.pem
+.env

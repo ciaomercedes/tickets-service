@@ -1,0 +1,52 @@
+# Contenedores del sistema en la EC2: RabbitMQ (las colas) y tickets-service (la aplicación).
+# Los valores ${...} vienen del archivo .env que crea el pipeline con los Secrets de GitHub.
+#
+# Solo RabbitMQ, para desarrollar en el PC:  docker compose up -d rabbitmq
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    hostname: rabbitmq # nombre fijo: RabbitMQ guarda sus datos asociados a este nombre
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5672:5672" # mensajería: solo accesible desde la misma máquina
+      - "15672:15672"         # consola web de administración
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq # los mensajes no se pierden al reiniciar
+    healthcheck: # comprueba que RabbitMQ ya acepta conexiones
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5672"]
+      interval: 20s
+      timeout: 15s
+      retries: 10
+      start_period: 60s
+
+  tickets-service:
+    image: ${DOCKER_IMAGE:-tickets-service}:latest
+    container_name: tickets-service
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      - /mnt/efs:/app/efs
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx256m # la EC2 tiene poca memoria
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      DB_URL: ${DB_URL:-}
+      DB_USER: ${DB_USER:-}
+      DB_PASSWORD: ${DB_PASSWORD:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+
+volumes:
+  rabbitmq-data:

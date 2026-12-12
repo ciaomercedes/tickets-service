@@ -8,6 +8,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.amqp.AmqpException;
 import software.amazon.awssdk.core.exception.SdkException;
 
 import java.time.LocalDateTime;
@@ -43,6 +44,17 @@ public class GlobalExceptionHandler {
         log.error("Error al comunicarse con AWS S3", e);
         return respuesta(HttpStatus.BAD_GATEWAY,
                 "Error con AWS S3 (¿credenciales del lab vencidas o bucket mal escrito?): " + e.getMessage());
+    }
+
+    @ExceptionHandler(BaseDatosNoDisponibleException.class)
+    public ResponseEntity<Map<String, Object>> sinBaseDatos(BaseDatosNoDisponibleException e) {
+        return respuesta(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
+    }
+
+    @ExceptionHandler(AmqpException.class)
+    public ResponseEntity<Map<String, Object>> errorRabbit(AmqpException e) {
+        log.error("Error al comunicarse con RabbitMQ", e);
+        return respuesta(HttpStatus.SERVICE_UNAVAILABLE, "RabbitMQ no disponible: " + e.getMessage());
     }
 
     private ResponseEntity<Map<String, Object>> respuesta(HttpStatus status, String mensaje) {

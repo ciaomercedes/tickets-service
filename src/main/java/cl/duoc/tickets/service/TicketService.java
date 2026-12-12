@@ -96,14 +96,15 @@ public class TicketService {
         return repo.save(t);
     }
 
-    /** Sube a S3 todos los tickets que quedaron solo en el EFS (por ejemplo si S3 falló). */
-    @Transactional
-    public List<Ticket> subirPendientes() {
-        List<Ticket> pendientes = repo.findByEstadoNot(EstadoTicket.ELIMINADO).stream()
+    /** Tickets que quedaron solo en el EFS (por ejemplo, porque S3 falló al generarlos). */
+    public List<Ticket> pendientesDeSubir() {
+        return repo.findByEstadoNot(EstadoTicket.ELIMINADO).stream()
                 .filter(t -> !t.isSubidoS3())
                 .toList();
-        pendientes.forEach(this::subir);
-        return repo.saveAll(pendientes);
+    }
+
+    public boolean isSubidaAutomatica() {
+        return subidaAutomatica;
     }
 
     // ------------------------------------------------------------------ modificar

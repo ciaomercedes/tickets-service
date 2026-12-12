@@ -7,6 +7,7 @@ import cl.duoc.tickets.model.EstadoTicket;
 import cl.duoc.tickets.model.Ticket;
 import cl.duoc.tickets.service.S3StorageService;
 import cl.duoc.tickets.service.TicketService;
+import cl.duoc.tickets.service.TicketOperacionService;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
@@ -23,10 +24,12 @@ import java.util.List;
 @RequestMapping("/api/tickets")
 public class TicketController {
 
+    private final TicketOperacionService operaciones;
     private final TicketService service;
     private final S3StorageService s3;
 
-    public TicketController(TicketService service, S3StorageService s3) {
+    public TicketController(TicketOperacionService operaciones, TicketService service, S3StorageService s3) {
+        this.operaciones = operaciones;
         this.service = service;
         this.s3 = s3;
     }
@@ -34,19 +37,19 @@ public class TicketController {
     /** 1. Generar tickets: crea el PDF en el EFS y (si app.s3.auto-upload=true) lo sube a S3. */
     @PostMapping
     public ResponseEntity<List<Ticket>> generar(@Valid @RequestBody TicketRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(service.generar(request));
+        return ResponseEntity.status(HttpStatus.CREATED).body(operaciones.generar(request));
     }
 
     /** 2. Subir (o volver a subir) un ticket a S3 desde el EFS. */
     @PostMapping("/{id}/subir")
     public Ticket subir(@PathVariable Long id) {
-        return service.subirAS3(id);
+        return operaciones.subirAS3(id);
     }
 
     /** 2b. Subir a S3 todos los tickets que quedaron pendientes en el EFS. */
     @PostMapping("/subir-pendientes")
     public List<Ticket> subirPendientes() {
-        return service.subirPendientes();
+        return operaciones.subirPendientes();
     }
 
     /** 3a. Descargar un ticket (PDF) desde S3. */
@@ -70,13 +73,13 @@ public class TicketController {
     /** 4. Modificar detalles del ticket: regenera el PDF en el EFS y lo actualiza en S3. */
     @PutMapping("/{id}")
     public Ticket modificar(@PathVariable Long id, @Valid @RequestBody TicketUpdateRequest request) {
-        return service.modificar(id, request);
+        return operaciones.modificar(id, request);
     }
 
     /** 5. Eliminar un ticket específico (borra el PDF de EFS y S3; queda en el historial como ELIMINADO). */
     @DeleteMapping("/{id}")
     public Ticket eliminar(@PathVariable Long id) {
-        return service.eliminar(id);
+        return operaciones.eliminar(id);
     }
 
     /** Historial de tickets generados, con filtros opcionales combinables. */

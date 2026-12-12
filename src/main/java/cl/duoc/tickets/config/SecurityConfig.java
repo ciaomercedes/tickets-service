@@ -48,8 +48,8 @@ import java.util.Map;
 @EnableWebSecurity
 public class SecurityConfig {
 
-    public static final String ROL_ADMIN = "ADMIN";
-    public static final String ROL_CONSULTA = "CONSULTA";
+    public static final String ROL_ADMIN = "ADMIN"; //puede usar el resto de los endpoints, pero no descargar.
+    public static final String ROL_DESCARGA = "DESCARGA"; //solo puede usar los endpoints de descargar tickets.
 
     @Value("${app.security.jwk-set-uri}")
     private String jwkSetUri;
@@ -74,12 +74,10 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // Públicos: estado del servicio (lo usa el pipeline para verificar el despliegue)
                         .requestMatchers("/", "/actuator/health", "/actuator/info", "/error").permitAll()
-                        // Consultas: rol consulta o admin
-                        .requestMatchers(HttpMethod.GET, "/api/**").hasAnyRole(ROL_CONSULTA, ROL_ADMIN)
-                        // Generar, subir a S3, modificar y eliminar: solo admin
-                        .requestMatchers(HttpMethod.POST, "/api/**").hasRole(ROL_ADMIN)
-                        .requestMatchers(HttpMethod.PUT, "/api/**").hasRole(ROL_ADMIN)
-                        .requestMatchers(HttpMethod.DELETE, "/api/**").hasRole(ROL_ADMIN)
+                        // Descargar tickets: solo el rol descarga
+                        .requestMatchers(HttpMethod.GET, "/api/tickets/descargar", "/api/tickets/*/descargar").hasRole(ROL_DESCARGA)
+                        // El resto de los endpoints: solo el rol admin
+                        .requestMatchers("/api/**").hasRole(ROL_ADMIN)
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> jwt

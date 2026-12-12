@@ -4,12 +4,16 @@ server:
 spring:
   application:
     name: tickets-service
-  # El historial de tickets se guarda en una base H2 en archivo DENTRO del EFS,
-  # así no se pierde cuando el pipeline reemplaza el contenedor.
+  # En la nube: Oracle Cloud, con DB_URL, DB_USER y DB_PASSWORD.
+  # Sin esas variables (ejecución local) se usa una base H2 en archivo.
   datasource:
-    url: jdbc:h2:file:${app.efs.path}/db/ticketsdb
-    username: sa
-    password:
+    url: ${DB_URL:jdbc:h2:file:${app.efs.path}/db/ticketsdb}
+    username: ${DB_USER:sa}
+    password: ${DB_PASSWORD:}
+    hikari:
+      connection-timeout: 10000
+      maximum-pool-size: 5
+      minimum-idle: 1
   jpa:
     hibernate:
       ddl-auto: update
@@ -17,6 +21,24 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+  
+    connection-timeout: 3s
+    # RabbitMQ confirma cada mensaje recibido y devuelve los que no llegan a una cola
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+      # Reintentos controlados si RabbitMQ no responde
+      retry:
+        enabled: true
+        max-attempts: 3
+        initial-interval: 500ms
+        multiplier: 2
 
 app:
   efs:
