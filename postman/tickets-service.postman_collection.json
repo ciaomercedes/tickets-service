@@ -1,20 +1,19 @@
 {
   "info": {
-    "name": "Tickets Service - Cloud Native (API Gateway + Azure AD B2C)",
-    "description": "Pruebas del Sistema de Gestión de Reservas de Eventos con Tickets (Semana 6).\n\nTodas las peticiones pasan por AWS API Gateway (baseUrl), que valida el JWT de Azure AD B2C y reenvía a la EC2. Spring Security vuelve a validar el token y el rol (claim extension_consultaRole).\n\nAntes de ejecutar: obtén los tokens desde el flujo B2C_1_signupsignin (jwt.ms) y pégalos en las variables tokenAdmin y tokenConsulta (pestaña Variables de la colección, columna Current value). Los tokens duran ~1 hora.\n\nRoles: admin = todo; consulta = solo GET.",
+    "name": "Tickets Service - Cloud Native (API Gateway + Azure AD B2C + RabbitMQ)",
+    "description": "Pruebas del Sistema de Gestión de Reservas de Eventos con Tickets (Semana 8: colas con RabbitMQ).\n\nTodas las peticiones pasan por AWS API Gateway (baseUrl), que valida el JWT de Azure AD B2C y reenvía a la EC2. Spring Security vuelve a validar el token y el rol (claim extension_consultaRole).\n\nAntes de ejecutar: obtén los tokens desde el flujo B2C_1_signupsignin (jwt.ms) y pégalos en las variables tokenAdmin y tokenDescarga (pestaña Variables de la colección, columna Current value). Los tokens duran ~1 hora.\n\nRoles: descarga = solo descargar tickets; admin = el resto de los endpoints.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     { "key": "baseUrl", "value": "https://x16e9xyafh.execute-api.us-east-1.amazonaws.com" },
     { "key": "ec2Url", "value": "http://184.194.156.106:8080" },
     { "key": "tokenAdmin", "value": "" },
-    { "key": "tokenConsulta", "value": "" },
+    { "key": "tokenDescarga", "value": "" },
     { "key": "ticketId", "value": "1" }
   ],
   "item": [
     {
       "name": "0. Seguridad (evidencias 401 / 403)",
-      "description": "Demuestra que el API Gateway y Spring Security protegen los endpoints.",
       "item": [
         {
           "name": "0a. Sin token -> 401 (lo rechaza API Gateway)",
@@ -34,36 +33,50 @@
           }
         },
         {
-          "name": "0c. Rol consulta intenta GENERAR -> 403 (lo rechaza Spring Security)",
+          "name": "0c. Rol descarga intenta GENERAR -> 403 (lo rechaza Spring Security)",
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('Spring Security responde 403 al rol consulta', () => pm.response.to.have.status(403));"
+            "pm.test('Spring Security responde 403 al rol descarga', () => pm.response.to.have.status(403));"
           ] } }],
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenConsulta}}", "type": "string" }] },
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenDescarga}}", "type": "string" }] },
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "url": "{{baseUrl}}/api/tickets",
-            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2026-12-10T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"precio\": 25000,\n  \"estado\": \"VENDIDO\"\n}" }
+            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2027-01-15T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"precio\": 25000,\n  \"estado\": \"VENDIDO\"\n}" }
           }
         },
         {
-          "name": "0d. Rol consulta intenta ELIMINAR -> 403",
+          "name": "0d. Rol descarga intenta ELIMINAR -> 403",
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('Spring Security responde 403 al rol consulta', () => pm.response.to.have.status(403));"
+            "pm.test('Spring Security responde 403 al rol descarga', () => pm.response.to.have.status(403));"
           ] } }],
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenConsulta}}", "type": "string" }] },
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenDescarga}}", "type": "string" }] },
             "method": "DELETE", "url": "{{baseUrl}}/api/tickets/{{ticketId}}"
           }
         },
         {
-          "name": "0e. Estado del servicio (EC2 directo, público)",
+          "name": "0e. Rol descarga intenta ver ESTADÍSTICAS -> 403",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('El rol descarga solo puede descargar', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenDescarga}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/estadisticas/eventos" }
+        },
+        {
+          "name": "0f. Rol admin intenta DESCARGAR -> 403",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Descargar es exclusivo del rol descarga', () => pm.response.to.have.status(403));"
+          ] } }],
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenAdmin}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/tickets/{{ticketId}}/descargar" }
+        },
+        {
+          "name": "0g. Estado del servicio (EC2 directo, público)",
           "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{ec2Url}}/actuator/health" }
         }
       ]
     },
     {
-      "name": "1. Rol ADMIN (generar, subir, modificar, eliminar)",
+      "name": "1. Rol ADMIN (tickets, estadísticas e historial)",
       "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenAdmin}}", "type": "string" }] },
       "item": [
         {
@@ -77,7 +90,7 @@
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "url": "{{baseUrl}}/api/tickets",
-            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2026-12-10T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"usuarioEmail\": \"ana@correo.cl\",\n  \"asiento\": \"A-10\",\n  \"precio\": 25000,\n  \"estado\": \"VENDIDO\",\n  \"cantidad\": 2\n}" }
+            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2027-01-15T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"usuarioEmail\": \"ana@correo.cl\",\n  \"asiento\": \"A-10\",\n  \"precio\": 25000,\n  \"estado\": \"VENDIDO\",\n  \"cantidad\": 2\n}" }
           }
         },
         {
@@ -86,7 +99,7 @@
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "url": "{{baseUrl}}/api/tickets",
-            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2026-12-10T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioY\",\n  \"usuarioNombre\": \"Luis Soto\",\n  \"usuarioEmail\": \"luis@correo.cl\",\n  \"asiento\": \"B-03\",\n  \"precio\": 25000,\n  \"estado\": \"RESERVADO\"\n}" }
+            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento123\",\n  \"eventoNombre\": \"Concierto Duoc Rock\",\n  \"fechaEvento\": \"2027-01-15T20:00:00\",\n  \"lugar\": \"Movistar Arena\",\n  \"usuarioId\": \"usuarioY\",\n  \"usuarioNombre\": \"Luis Soto\",\n  \"usuarioEmail\": \"luis@correo.cl\",\n  \"asiento\": \"B-03\",\n  \"precio\": 25000,\n  \"estado\": \"RESERVADO\"\n}" }
           }
         },
         {
@@ -95,7 +108,7 @@
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "url": "{{baseUrl}}/api/tickets",
-            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento456\",\n  \"eventoNombre\": \"Feria Tecnológica\",\n  \"fechaEvento\": \"2026-12-20T10:00:00\",\n  \"lugar\": \"Duoc UC Sede Maipú\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"precio\": 5000,\n  \"estado\": \"VENDIDO\"\n}" }
+            "body": { "mode": "raw", "raw": "{\n  \"eventoId\": \"evento456\",\n  \"eventoNombre\": \"Feria Tecnológica\",\n  \"fechaEvento\": \"2027-01-22T10:00:00\",\n  \"lugar\": \"Duoc UC Sede Maipú\",\n  \"usuarioId\": \"usuarioX\",\n  \"usuarioNombre\": \"Ana Pérez\",\n  \"precio\": 5000,\n  \"estado\": \"VENDIDO\"\n}" }
           }
         },
         {
@@ -107,6 +120,10 @@
           "request": { "method": "POST", "url": "{{baseUrl}}/api/tickets/subir-pendientes" }
         },
         {
+          "name": "2c. Ver archivos en el bucket S3",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/s3?prefijo=evento123/", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "s3"], "query": [{ "key": "prefijo", "value": "evento123/" }] } }
+        },
+        {
           "name": "4. Modificar detalles del ticket",
           "request": {
             "method": "PUT",
@@ -114,32 +131,6 @@
             "url": "{{baseUrl}}/api/tickets/{{ticketId}}",
             "body": { "mode": "raw", "raw": "{\n  \"asiento\": \"VIP-01\",\n  \"precio\": 40000,\n  \"lugar\": \"Teatro Caupolicán\"\n}" }
           }
-        },
-        {
-          "name": "5. Eliminar ticket específico",
-          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/tickets/{{ticketId}}" }
-        }
-      ]
-    },
-    {
-      "name": "2. Rol CONSULTA (descargar, estadísticas, historial)",
-      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenConsulta}}", "type": "string" }] },
-      "item": [
-        {
-          "name": "2c. Ver archivos en el bucket S3",
-          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/s3?prefijo=evento123/", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "s3"], "query": [{ "key": "prefijo", "value": "evento123/" }] } }
-        },
-        {
-          "name": "3. Descargar un ticket (PDF) desde S3",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/tickets/{{ticketId}}/descargar" }
-        },
-        {
-          "name": "3b. Descargar tickets por EVENTO (ZIP)",
-          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/descargar?eventoId=evento123", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "descargar"], "query": [{ "key": "eventoId", "value": "evento123" }] } }
-        },
-        {
-          "name": "3c. Descargar tickets por USUARIO (ZIP)",
-          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/descargar?usuarioId=usuarioX", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "descargar"], "query": [{ "key": "usuarioId", "value": "usuarioX" }] } }
         },
         {
           "name": "6. Estadísticas de todos los eventos",
@@ -164,6 +155,74 @@
         {
           "name": "7c. Historial por usuario",
           "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets?usuarioId=usuarioX", "host": ["{{baseUrl}}"], "path": ["api", "tickets"], "query": [{ "key": "usuarioId", "value": "usuarioX" }] } }
+        },
+        {
+          "name": "5. Eliminar ticket específico",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/tickets/{{ticketId}}" }
+        }
+      ]
+    },
+    {
+      "name": "2. Rol DESCARGA (descargar tickets)",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenDescarga}}", "type": "string" }] },
+      "item": [
+        {
+          "name": "3. Descargar un ticket (PDF) desde S3",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/tickets/{{ticketId}}/descargar" }
+        },
+        {
+          "name": "3b. Descargar tickets por EVENTO (ZIP)",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/descargar?eventoId=evento123", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "descargar"], "query": [{ "key": "eventoId", "value": "evento123" }] } }
+        },
+        {
+          "name": "3c. Descargar tickets por USUARIO (ZIP)",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/tickets/descargar?usuarioId=usuarioX", "host": ["{{baseUrl}}"], "path": ["api", "tickets", "descargar"], "query": [{ "key": "usuarioId", "value": "usuarioX" }] } }
+        }
+      ]
+    },
+    {
+      "name": "3. Colas RabbitMQ (rol ADMIN)",
+      "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{tokenAdmin}}", "type": "string" }] },
+      "item": [
+        {
+          "name": "8a. Estado de las colas",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/cola/estado" }
+        },
+        {
+          "name": "8b. Consumir la cola 1 y guardar en Oracle",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/cola/consumir?max=10" }
+        },
+        {
+          "name": "8c. Ver lo guardado en la tabla TICKETS_COLA",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/cola/guardados" }
+        },
+        {
+          "name": "8d. Provocar un error: modificar un ticket que no existe -> 404 y va a la cola 2",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('404 Not Found', () => pm.response.to.have.status(404));"
+          ] } }],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/tickets/99999",
+            "body": { "mode": "raw", "raw": "{\n  \"asiento\": \"VIP-01\",\n  \"precio\": 40000,\n  \"lugar\": \"Teatro Caupolicán\"\n}" }
+          }
+        },
+        {
+          "name": "8e. Ver los mensajes con error de la cola 2",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('200 OK', () => pm.response.to.have.status(200));"
+          ] } }],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/cola/errores" }
         }
       ]
     }

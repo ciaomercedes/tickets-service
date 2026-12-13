@@ -1,51 +1,66 @@
 # tickets-service — Sistema de Gestión de Reservas de Eventos con Tickets
 
-Microservicio Spring Boot (Java 21) para la actividad sumativa **"Construyendo y desplegando una solución Cloud Native"** (CDY2204, Semana 3), ampliado en la Semana 6 con seguridad JWT (Azure AD B2C) y AWS API Gateway.
+Microservicio Spring Boot (Java 21) para las actividades sumativas de **Desarrollo Cloud Native** (CDY2204):
+
+- **Semana 3:** tickets en PDF con Amazon EFS y S3, Docker y pipeline CI/CD.
+- **Semana 6:** seguridad con JWT (Azure AD B2C), Spring Security y AWS API Gateway.
+- **Semana 8:** mensajería asíncrona con dos colas en RabbitMQ y base de datos Oracle Cloud.
 
 ## Arquitectura
 
 ```
- Postman ──HTTP:8080──▶ EC2 (Docker)
-                         └─ contenedor tickets-service
-                              │  1. genera el PDF del ticket
-                              ├─▶ /app/efs  ◀── montado desde /mnt/efs ◀── Amazon EFS  (almacenamiento temporal + historial H2)
-                              │  2. lo sube automáticamente
-                              └─▶ Amazon S3   s3://<bucket>/{eventoId}/{usuarioId}/ticketNNN.pdf
+ Postman ─▶ AWS API Gateway ─▶ EC2 (Docker Compose)
+            (valida el JWT)     ├─ contenedor tickets-service (Spring Security valida JWT + rol)
+                                │     ├─▶ Amazon EFS      PDF temporal
+                                │     ├─▶ Amazon S3       {eventoId}/{usuarioId}/ticketNNN.pdf
+                                │     ├─▶ Oracle Cloud    tabla TICKETS
+                                │     │
+                                │     ├── ticket procesado ──▶ COLA 1 ─┐
+                                │     ├── ticket con error ──▶ COLA 2  │
+                                │     └── POST /api/cola/consumir ◀────┘──▶ Oracle Cloud, tabla TICKETS_COLA
+                                │
+                                └─ contenedor rabbitmq (cola1.tickets y cola2.errores)
 
- git push (main) ─▶ GitHub Actions: mvn verify ─▶ docker build ─▶ Docker Hub ─▶ SSH a EC2 ─▶ docker run -v /mnt/efs:/app/efs
+ git push (main) ─▶ GitHub Actions: mvn verify ─▶ docker build ─▶ Docker Hub ─▶ SSH a EC2 ─▶ docker compose up -d
 ```
 
 | Componente | Uso |
 |---|---|
-| **Amazon EFS** | Los PDF se generan primero en el EFS (`/app/efs/tickets/{evento}/{usuario}/`). También guarda la base H2 con el historial, así no se pierde al redesplegar. |
-| **Amazon S3** | Copia definitiva de los tickets, organizada por evento y usuario: `evento123/usuarioX/ticket001.pdf`. |
-| **Docker Hub** | Registro de la imagen `<usuario>/tickets-service:latest` (y una etiqueta por commit). |
+| **RabbitMQ** | Dos colas durables, en un contenedor Docker. |
+| **Oracle Cloud** | Tabla `TICKETS` (sistema de tickets) y tabla `TICKETS_COLA` (mensajes consumidos de la cola 1). |
+| **Amazon EFS** | Los PDF se generan primero en `/app/efs/tickets/{evento}/{usuario}/`. |
+| **Amazon S3** | Copia definitiva de los tickets: `evento123/usuarioX/ticket001.pdf`. |
+| **Docker Hub** | Imagen `<usuario>/tickets-service:latest` (y una etiqueta por commit). |
 | **GitHub Actions** | Pipeline CI/CD en `.github/workflows/main.yml`. |
-| **EC2** | Ejecuta el contenedor en el puerto 8080. |
 
 ## Endpoints REST
 
-| # | Método | Ruta | Descripción |
-|---|---|---|---|
-| 1 | POST | `/api/tickets` | **Generar tickets** (PDF en EFS + subida automática a S3). Acepta `cantidad` (1-10). |
-| 2 | POST | `/api/tickets/{id}/subir` | **Subir ticket a S3** desde el EFS (manual / reintento). |
-| 2b | POST | `/api/tickets/subir-pendientes` | Sube todos los tickets que quedaron solo en el EFS. |
-| 3 | GET | `/api/tickets/{id}/descargar` | **Descargar un ticket** (PDF) desde S3. |
-| 3b | GET | `/api/tickets/descargar?eventoId=..&usuarioId=..` | **Descargar por usuario o evento** (ZIP desde S3). |
-| 4 | PUT | `/api/tickets/{id}` | **Modificar detalles**: regenera el PDF en EFS y lo actualiza en S3 (si cambia evento/usuario, lo mueve de carpeta). |
-| 5 | DELETE | `/api/tickets/{id}` | **Eliminar ticket**: borra el PDF del EFS y de S3; queda en el historial como `ELIMINADO`. |
-| 6 | GET | `/api/estadisticas/eventos` | **Estadísticas de ventas y reservas** por evento. |
-| 6b | GET | `/api/estadisticas/eventos/{eventoId}` | Estadísticas de un evento. |
-| 7 | GET | `/api/tickets?eventoId=&usuarioId=&estado=&desde=&hasta=` | **Historial** de tickets generados con filtros combinables (`estado`: RESERVADO, VENDIDO, ELIMINADO; fechas `yyyy-MM-dd`). |
-| — | GET | `/api/tickets/s3?prefijo=evento123/` | Lista los objetos reales del bucket. |
-| — | GET | `/` y `/actuator/health` | Estado del servicio. |
+| # | Método | Ruta | Rol | Descripción |
+|---|---|---|---|---|
+| 1 | POST | `/api/tickets` | admin | **Generar tickets** (PDF en EFS + subida automática a S3). Acepta `cantidad` (1-10). |
+| 2 | POST | `/api/tickets/{id}/subir` | admin | **Subir ticket a S3** desde el EFS. |
+| 2b | POST | `/api/tickets/subir-pendientes` | admin | Sube los tickets que quedaron solo en el EFS. |
+| 2c | GET | `/api/tickets/s3?prefijo=evento123/` | admin | Lista los objetos reales del bucket. |
+| 3 | GET | `/api/tickets/{id}/descargar` | descarga | **Descargar un ticket** (PDF) desde S3. |
+| 3b | GET | `/api/tickets/descargar?eventoId=..&usuarioId=..` | descarga | **Descargar por usuario o evento** (ZIP desde S3). |
+| 4 | PUT | `/api/tickets/{id}` | admin | **Modificar detalles**: regenera el PDF y lo actualiza en S3. |
+| 5 | DELETE | `/api/tickets/{id}` | admin | **Eliminar ticket**: borra el PDF; queda en el historial como `ELIMINADO`. |
+| 6 | GET | `/api/estadisticas/eventos` | admin | **Estadísticas de ventas y reservas** por evento. |
+| 6b | GET | `/api/estadisticas/eventos/{eventoId}` | admin | Estadísticas de un evento. |
+| 7 | GET | `/api/tickets?eventoId=&usuarioId=&estado=&desde=&hasta=` | admin | **Historial** con filtros combinables (fechas `yyyy-MM-dd`). |
+| 7a | GET | `/api/tickets/{id}` | admin | Ver un ticket. |
+| 8a | GET | `/api/cola/estado` | admin | Cantidad de mensajes en cada cola. |
+| 8b | POST | `/api/cola/consumir?max=10` | admin | **Consume la cola 1 y guarda los mensajes en Oracle** (`TICKETS_COLA`). Máximo 30 por llamada. |
+| 8c | GET | `/api/cola/guardados` | admin | Mensajes guardados en `TICKETS_COLA`. |
+| 8e | GET | `/api/cola/errores?max=10` | admin | Muestra los mensajes de la cola 2 sin sacarlos. |
+| — | GET | `/` y `/actuator/health` | público | Estado del servicio (lo usa el pipeline). |
 
 Ejemplo de cuerpo para generar:
 
 ```json
 {
   "eventoId": "evento123", "eventoNombre": "Concierto Duoc Rock",
-  "fechaEvento": "2026-12-10T20:00:00", "lugar": "Movistar Arena",
+  "fechaEvento": "2027-01-15T20:00:00", "lugar": "Movistar Arena",
   "usuarioId": "usuarioX", "usuarioNombre": "Ana Pérez", "usuarioEmail": "ana@correo.cl",
   "asiento": "A-10", "precio": 25000, "estado": "VENDIDO", "cantidad": 2
 }
@@ -53,49 +68,70 @@ Ejemplo de cuerpo para generar:
 
 La colección de Postman está en `postman/tickets-service.postman_collection.json`.
 
-## Seguridad (Semana 6): Azure AD B2C + Spring Security
+## Mensajería asíncrona (Semana 8): RabbitMQ
 
-**Entrada pública: AWS API Gateway (HTTP API `tickets-api`)** → `https://x16e9xyafh.execute-api.us-east-1.amazonaws.com`. Tiene registradas las 12 rutas `/api/...`, todas con el autorizador JWT `azure-b2c-jwt` (issuer B2C formato `tfp` + audience = Id. de aplicación), y una única integración HTTP hacia la EC2 (`path` → `$request.path`). Postman → API Gateway (valida JWT) → EC2 (Spring Security valida JWT + rol).
+| Cola | Exchange / clave | Contenido |
+|---|---|---|
+| `cola1.tickets` | `tickets.exchange` / `ticket.ok` | Cada ticket generado, subido a S3, modificado o eliminado |
+| `cola2.errores` | `tickets.errores.exchange` / `ticket.error` | Los mensajes con error, junto con el motivo |
 
-Todas las rutas `/api/**` exigen un **JWT válido emitido por Azure AD B2C** (tenant `sumativa2`, flujo `B2C_1_signupsignin`, app `front-tickets`). Se configura en `config/SecurityConfig.java` (OAuth2 Resource Server):
+- **Productor** (`ProductorService`): es el único componente que transmite a ambas colas. Espera la confirmación de RabbitMQ y reintenta hasta 3 veces.
+- **Consumidor** (`ConsumidorService`): se ejecuta al llamar a `POST /api/cola/consumir`. Solo confirma un mensaje (ack) cuando ya quedó guardado en Oracle.
+
+Un mensaje llega a la **cola 2** cuando:
+
+1. La operación del ticket falla (por ejemplo, modificar un ticket que no existe o un error de S3).
+2. La cola 1 no puede recibirlo.
+3. El consumidor no puede leerlo o guardarlo (Dead Letter Exchange para los mensajes ilegibles).
+
+Si Oracle no responde, el mensaje **vuelve a la cola 1** y el endpoint responde 503: no es un error del ticket y no se pierde.
+
+## Seguridad: Azure AD B2C + Spring Security
+
+**Entrada pública: AWS API Gateway (HTTP API `tickets-api`)** → `https://x16e9xyafh.execute-api.us-east-1.amazonaws.com`. Todas las rutas usan el autorizador JWT `azure-b2c-jwt` (issuer B2C formato `tfp` + audience = Id. de aplicación) y una única integración HTTP hacia la EC2 (`path` → `$request.path`).
+
+Todas las rutas `/api/**` exigen un **JWT válido emitido por Azure AD B2C** (tenant `sumativa2`, flujo `B2C_1_signupsignin`, app `front-tickets`). Se configura en `config/SecurityConfig.java`:
 
 - **Firma** verificada con las llaves públicas del tenant (`jwks_uri`).
 - **Issuer** y **audience** (Id. de aplicación) deben coincidir.
 - **Rol** leído desde el claim personalizado `extension_consultaRole`:
 
-| Rol (`extension_consultaRole`) | Permisos |
+| Rol | Permisos |
 |---|---|
-| `admin` | Todo: generar, subir a S3, modificar, eliminar y consultar |
-| `consulta` | Solo lectura (GET): descargar, historial y estadísticas |
+| `descarga` | Solo los endpoints de descargar tickets |
+| `admin` | El resto de los endpoints |
 
 | Caso | Respuesta |
 |---|---|
 | Sin token o token inválido/vencido | **401 Unauthorized** |
 | Token válido pero rol sin permiso | **403 Forbidden** |
-| `/`, `/actuator/health` | Públicos (verificación del pipeline) |
 
 Variables opcionales (tienen valores por defecto en `application.yml`): `AZURE_ISSUER`, `AZURE_JWKS_URI`, `AZURE_CLIENT_ID`.
 
-## Variables de entorno
-
-| Variable | Ejemplo | Descripción |
-|---|---|---|
-| `S3_BUCKET` | `tickets-eventos-mm-2026` | Nombre del bucket |
-| `AWS_REGION` | `us-east-1` | Región |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | (del Learner Lab) | Credenciales; cambian en cada sesión del lab |
-| `EFS_PATH` | `/app/efs` | Carpeta del EFS dentro del contenedor |
-| `S3_AUTO_UPLOAD` | `true` | Subida automática a S3 al generar |
-
 ## Configuración en GitHub Actions
 
-**Secrets** (datos sensibles): `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `EC2_HOST`, `USER_SERVER`, `EC2_SSH_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`.
+**Secrets** (datos sensibles):
+
+| Secret | Descripción |
+|---|---|
+| `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | Cuenta de Docker Hub |
+| `EC2_HOST`, `USER_SERVER`, `EC2_SSH_KEY` | Acceso SSH a la EC2 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Credenciales del Learner Lab (cambian en cada sesión) |
+| `DB_URL` | `jdbc:oracle:thin:@` + cadena de conexión TLS de Oracle Cloud |
+| `DB_USER`, `DB_PASSWORD` | Usuario de la base de datos |
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Usuario de RabbitMQ (se crea al levantar el contenedor por primera vez) |
 
 **Variables** (configuración no sensible): `AWS_REGION` (`us-east-1`), `S3_BUCKET`, `DOCKER_IMAGE_NAME` (`tickets-service`).
+
+El pipeline escribe estos valores en `~/tickets/.env` de la EC2, que `docker-compose.yml` lee al levantar los contenedores.
 
 ## Ejecutar localmente
 
 ```bash
+docker compose up -d rabbitmq
 mvn spring-boot:run
 ```
 
-Sin credenciales AWS los tickets quedan en `./efs-local` con `subidoS3: false`. Los tests (`mvn verify`) simulan S3 en memoria.
+Sin las variables de Oracle se usa una base H2 local. Sin credenciales AWS los tickets quedan en `./efs-local` con `subidoS3: false` y pasan a la cola 2.
+
+Los tests (`mvn verify`) simulan S3 en memoria y prueban las colas contra un RabbitMQ real levantado en Docker; si Docker no está disponible, esa parte se omite.
