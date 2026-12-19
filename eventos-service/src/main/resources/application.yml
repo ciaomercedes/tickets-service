@@ -1,0 +1,51 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: eventos-service
+  # En la nube: Oracle Cloud (DB_URL, DB_USER, DB_PASSWORD). En local: base H2 en archivo.
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./datos-local/eventosdb}
+    username: ${DB_USER:sa}
+    password: ${DB_PASSWORD:}
+    hikari:
+      connection-timeout: 10000
+      maximum-pool-size: 3
+      minimum-idle: 1
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    connection-timeout: 3s
+    # RabbitMQ confirma cada compra recibida y devuelve las que no llegan a ninguna cola
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+
+app:
+  # true = si la tabla está vacía, carga 3 eventos de ejemplo (útil en local)
+  datos-ejemplo: ${DATOS_EJEMPLO:false}
+
+  # Azure AD B2C (mismos valores que tickets-service). Son públicos, no son secretos.
+  security:
+    issuer: ${AZURE_ISSUER:https://sumativa2.b2clogin.com/tfp/844773bb-76e7-41d5-8ca5-5f6bf9d213c0/b2c_1_signupsignin/v2.0/}
+    jwk-set-uri: ${AZURE_JWKS_URI:https://sumativa2.b2clogin.com/sumativa2.onmicrosoft.com/discovery/v2.0/keys?p=b2c_1_signupsignin}
+    audience: ${AZURE_CLIENT_ID:b35f9785-b150-48dd-8b73-d3ee30528442}
+    role-claim: extension_consultaRole
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

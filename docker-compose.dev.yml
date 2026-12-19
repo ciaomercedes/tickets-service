@@ -1,0 +1,17 @@
+# Desarrollo en el PC: construye las imágenes desde el código (no las baja de Docker Hub),
+# usa una carpeta local como "EFS" y bases H2 dentro de los contenedores (sin Oracle). Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+services:
+  tickets-service:
+    build: ./tickets-service
+    volumes:
+      - ./efs-local:/app/efs
+    environment:
+      DB_URL: jdbc:h2:file:/app/efs/db/ticketsdb
+      DB_USER: sa
+  eventos-service:
+    build: ./eventos-service
+    environment:
+      DB_URL: jdbc:h2:file:/tmp/eventosdb
+      DB_USER: sa
+      DATOS_EJEMPLO: "true"

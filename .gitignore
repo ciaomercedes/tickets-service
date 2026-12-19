@@ -5,3 +5,5 @@ efs-local/
 .vscode/
 *.pem
 .env
+datos-local/
+.github/modernize/

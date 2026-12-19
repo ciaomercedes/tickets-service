@@ -1,7 +1,10 @@
-# Contenedores del sistema en la EC2: RabbitMQ (las colas) y tickets-service (la aplicación).
+# Contenedores de la plataforma en la EC2:
+#   rabbitmq         colas de compras (y las colas de tickets de la Semana 8)
+#   tickets-service  CONSUMIDOR de compras: genera los tickets en PDF (EFS + S3)  -> puerto 8080
+#   eventos-service  catálogo de eventos con cupos; PRODUCTOR de compras          -> puerto 8082
 # Los valores ${...} vienen del archivo .env que crea el pipeline con los Secrets de GitHub.
 #
-# Solo RabbitMQ, para desarrollar en el PC:  docker compose up -d rabbitmq
+# En el PC (desarrollo):  docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 services:
   rabbitmq:
     image: rabbitmq:3-management
@@ -24,7 +27,7 @@ services:
       start_period: 60s
 
   tickets-service:
-    image: ${DOCKER_IMAGE:-tickets-service}:latest
+    image: ${DOCKERHUB_USER:-local}/tickets-service:latest
     container_name: tickets-service
     restart: unless-stopped
     depends_on:
@@ -33,9 +36,9 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - /mnt/efs:/app/efs
+      - /mnt/efs:/app/efs # EFS montado en la EC2
     environment:
-      JAVA_TOOL_OPTIONS: -Xmx256m # la EC2 tiene poca memoria
+      JAVA_TOOL_OPTIONS: -Xmx224m -Xss512k -XX:+UseSerialGC # la EC2 tiene poca memoria
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
@@ -47,6 +50,26 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+
+  eventos-service:
+    image: ${DOCKERHUB_USER:-local}/eventos-service:latest
+    container_name: eventos-service
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8082:8082"
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx192m -Xss512k -XX:+UseSerialGC
+      # Dentro de la red de Docker, RabbitMQ se llama por el nombre de su contenedor
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      DB_URL: ${DB_URL:-}
+      DB_USER: ${DB_USER:-}
+      DB_PASSWORD: ${DB_PASSWORD:-}
+      DATOS_EJEMPLO: ${DATOS_EJEMPLO:-false}
 
 volumes:
   rabbitmq-data:
