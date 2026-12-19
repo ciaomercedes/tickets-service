@@ -14,7 +14,9 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:eventostest")
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:eventostest",
+        "management.health.rabbit.enabled=false"})
 @AutoConfigureMockMvc
 class EventosTest {
 
